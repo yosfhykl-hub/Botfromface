@@ -99,6 +99,10 @@ def scrape():
 
             posts.append({"id": pid, "text": text[:3000], "link": link, "img": img})
         print("Page title:", page.title(), "| articles found:", page.locator('div[role="article"]').count())
+        if not posts:
+            body = page.inner_text("body")[:600].replace("\n", " | ")
+            print("DEBUG page text:", body)
+            print("DEBUG url:", page.url)
         browser.close()
     return posts
 
@@ -119,10 +123,12 @@ def send(post):
 
 def main():
     posts = scrape()
-    if not posts:
-        print("No posts found (cookies expired or page layout changed?)")
-        return
     state = load_state()
+    if not posts:
+        print("No posts found (page empty, or Facebook blocked the view)")
+        if state is None:
+            save_state([])  # so the first future post gets sent
+        return
     ids_now = [p["id"] for p in posts]
 
     if state is None:
