@@ -5,7 +5,8 @@ from playwright.sync_api import sync_playwright
 PAGE_URL = os.environ["FB_PAGE_URL"]
 BOT_TOKEN = os.environ["TG_BOT_TOKEN"]
 CHAT_ID = os.environ["TG_CHAT_ID"]
-COOKIES = json.loads(os.environ["FB_COOKIES"])
+RAW_COOKIES = os.environ.get("FB_COOKIES", "").strip()
+COOKIES = json.loads(RAW_COOKIES) if RAW_COOKIES else []
 STATE_FILE = "state.json"
 MAX_SEND_PER_RUN = 3
 
@@ -50,10 +51,18 @@ def scrape():
             user_agent=("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                         "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"),
         )
-        ctx.add_cookies(fix_cookies(COOKIES))
+        if COOKIES:
+            ctx.add_cookies(fix_cookies(COOKIES))
         page = ctx.new_page()
         page.goto(PAGE_URL, wait_until="domcontentloaded", timeout=60000)
-        page.wait_for_timeout(8000)
+        page.wait_for_timeout(6000)
+        # close login popup if it shows up
+        try:
+            page.keyboard.press("Escape")
+            page.locator('div[aria-label="Close"], div[aria-label="إغلاق"]').first.click(timeout=3000)
+        except Exception:
+            pass
+        page.wait_for_timeout(2000)
         page.mouse.wheel(0, 1500)
         page.wait_for_timeout(3000)
 
@@ -89,6 +98,7 @@ def scrape():
                     break
 
             posts.append({"id": pid, "text": text[:3000], "link": link, "img": img})
+        print("Page title:", page.title(), "| articles found:", page.locator('div[role="article"]').count())
         browser.close()
     return posts
 
