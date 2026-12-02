@@ -12,6 +12,31 @@ MAX_SEND_PER_RUN = 3
 
 LINK_RE = re.compile(r"(/posts/|/permalink|story_fbid|/photos/|/videos/|/reel/)")
 
+SEE_MORE = re.compile(r"^\W*(See more|عرض المزيد)\W*$")
+JUNK = re.compile(
+    r"^(All reactions:?|جميع التفاعلات:?|Like|Comment|Share|Send|Reply|"
+    r"View more comments|عرض المزيد من التعليقات|أعجبني|تعليق|مشاركة|إرسال|رد|"
+    r"·|[\d.,KM]+|\d+[hdwmy]|\d+ (Replies|Reply|comments?|shares?)|"
+    r"\d+ (ردود|رد|تعليقات?))$",
+    re.I,
+)
+
+
+def get_text(art):
+    # افتح كل "عرض المزيد" (في المنشور وفي الكومنتات)
+    for _ in range(5):
+        try:
+            btn = art.locator('div[role="button"]').filter(has_text=SEE_MORE).first
+            btn.click(timeout=1200)
+            art.page.wait_for_timeout(500)
+        except Exception:
+            break
+
+    text = art.inner_text(timeout=3000)
+    lines = [l.strip() for l in text.splitlines()]
+    lines = [l for l in lines if l and not JUNK.match(l)]
+    return "\n".join(lines).strip()
+
 
 def load_state():
     try:
@@ -67,8 +92,11 @@ def scrape():
         page.wait_for_timeout(3000)
 
         for art in page.locator('div[role="article"]').all()[:6]:
+            label = art.get_attribute("aria-label") or ""
+            if label.startswith(("Comment", "Reply", "تعليق", "رد")):
+                continue  # الكومنت جزء من المنشور مش منشور لوحده
             try:
-                text = art.inner_text(timeout=3000).strip()
+                text = get_text(art)
             except Exception:
                 continue
             if len(text) < 15:
@@ -97,7 +125,7 @@ def scrape():
                     img = src
                     break
 
-            posts.append({"id": pid, "text": text[:3000], "link": link, "img": img})
+            posts.append({"id": pid, "text": text[:6000], "link": link, "img": img})
         print("Page title:", page.title(), "| articles found:", page.locator('div[role="article"]').count())
         if not posts:
             body = page.inner_text("body")[:600].replace("\n", " | ")
@@ -108,17 +136,27 @@ def scrape():
 
 
 def send(post):
-    caption = post["text"][:900]
+    full = post["text"]
     if post["link"]:
-        caption += "\n\n" + post["link"]
+        full += "\n\n" + post["link"]
     api = f"https://api.telegram.org/bot{BOT_TOKEN}"
+
     if post["img"]:
-        r = requests.post(f"{api}/sendPhoto",
-                          data={"chat_id": CHAT_ID, "photo": post["img"], "caption": caption[:1024]})
-        if r.ok:
-            return
-    requests.post(f"{api}/sendMessage",
-                  data={"chat_id": CHAT_ID, "text": caption[:4000]})
+        if len(full) <= 1024:
+            # النص يتساع في الكابشن
+            r = requests.post(f"{api}/sendPhoto",
+                              data={"chat_id": CHAT_ID, "photo": post["img"], "caption": full})
+            if r.ok:
+                return
+        else:
+            # النص طويل: الصورة لوحدها والنص في رسالة
+            requests.post(f"{api}/sendPhoto",
+                          data={"chat_id": CHAT_ID, "photo": post["img"]})
+
+    # تيليجرام حد الرسالة 4096 حرف، فنقسم لو أطول
+    for i in range(0, len(full), 4000):
+        requests.post(f"{api}/sendMessage",
+                      data={"chat_id": CHAT_ID, "text": full[i:i + 4000]})
 
 
 def main():
